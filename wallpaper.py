@@ -70,7 +70,8 @@ def apply(frame):
     plasma("var f=%s;desktops().forEach(function(d){if(d.screen<0||!f[d.screen])return;"
            "if(d.wallpaperPlugin!='org.kde.image')d.wallpaperPlugin='org.kde.image';"
            "d.currentConfigGroup=['Wallpaper','org.kde.image','General'];"
-           "d.writeConfig('FillMode',%d);d.writeConfig('Image','file://'+f[d.screen])})"
+           "d.writeConfig('FillMode',%d);d.writeConfig('Color','#000000');"  # black behind transparent pixels
+           "d.writeConfig('Image','file://'+f[d.screen])})"
            % (json.dumps(frame), FILL_MODES.get(CFG["fill"], 2)))
 
 def kwin_info():

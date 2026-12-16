@@ -55,7 +55,7 @@ Commands: `wallpaper.py tick | next | prev | pause | fav [screen] | block [scree
   Blocked or deleted files in a frame are replaced on the fly. First run (empty bag and seen) does a full
   `refill` so favorites are weighted from the start.
 - **Applying:** Plasma desktop scripting over D-Bus (`org.kde.PlasmaShell.evaluateScript`), per desktop by
-  `d.screen`, plugin `org.kde.image`, keys `Image` (file:// URL) and `FillMode` (2 = Scaled and cropped). Same
+  `d.screen`, plugin `org.kde.image`, keys `Image` (file:// URL), `FillMode` (2 = Scaled and cropped) and `Color` (`#000000`). Same
   mechanism as `plasma-apply-wallpaperimage`, but per screen.
 - **Game check** (`busy`, `is_game`; only on `tick`): Wayland gives no "foreground window" API to normal apps,
   so `kwin_info()` loads `active.js` through `org.kde.kwin.Scripting`, runs it, unloads it, and reads its
@@ -117,6 +117,10 @@ Commands: `wallpaper.py tick | next | prev | pause | fav [screen] | block [scree
 - **Lazy thumbnails, not a thumbnail cache:** measured 86 images / 376 MB; the first 6 s of the Images page
   took 5.7 s CPU before, 2.0 s after. Using KDE's `~/.cache/thumbnails` was considered: only 35 small (128 px)
   ones existed, and making new ones needs an image decoder in Python (not stdlib) or QML writing files.
+- **Black wallpaper background (`Color`)** (2026-12-16): Plasma draws transparent pixels over that colour, and
+  it was unset (a light default). "Chainsaw Man - Makima bloodied in suit on red and black.png" (2048x1152 RGBA)
+  has a fully transparent last row, which showed as a white bar once scaled. Black matches what Windows shows
+  behind a transparent wallpaper; image files stay untouched.
 - **Defaults** come from Robin's Windows `settings.json` (5 min, weight 3, fill/crop, three folders), except
   `pause_fullscreen` = true because Robin listed "fullscreen window" as a pause reason for Linux.
 
