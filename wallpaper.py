@@ -351,6 +351,17 @@ def view(which):
                        for p in all_images(CFG["folders"])]
     return v
 
+def open_settings(page=""):
+    """Starts the settings window as its own systemd unit. The panel runs inside the unit KDE made for
+    the hotkey, and systemd kills everything in that unit when the panel closes, a plain child too."""
+    r = subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--slice=app.slice",
+                        "--unit=app-linuxtweaks-wallpaper-settings", "--property=Type=exec",
+                        "--description=LinuxTweaks: settings", sys.executable, str(HERE / "wallpaper.py"),
+                        "settings", page], capture_output=True, text=True)
+    if r.returncode != 0:  # the unit name is taken: the window is open already (one at a time)
+        subprocess.run(["notify-send", "-a", "LinuxTweaks", "-t", "3000", "-h", "boolean:transient:true",
+                        "The settings window is already open"])
+
 def window(which, page=""):
     """Runs panel.qml or settings.qml. The window prints one JSON command per line on stderr;
     we carry it out and rewrite the view file, which the window then reloads."""
@@ -358,8 +369,10 @@ def window(which, page=""):
     QUIET = True
     vfile = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / f"linuxtweaks-{which}.json"
     write_json(vfile, view(which))
+    # QT_FORCE_STDERR_LOGGING: started from a hotkey (a systemd unit), Qt would send console.log to the
+    # journal instead of our pipe, and the window's commands would never reach us.
     env = dict(os.environ, QML_XHR_ALLOW_FILE_READ="1", QT_QUICK_CONTROLS_STYLE="org.kde.desktop",
-               QT_MESSAGE_PATTERN="%{message}")
+               QT_MESSAGE_PATTERN="%{message}", QT_FORCE_STDERR_LOGGING="1")
     p = subprocess.Popen([QML, str(HERE / f"{which}.qml"), "--", str(vfile), page],
                          stderr=subprocess.PIPE, text=True, env=env)
     for line in p.stderr:
@@ -379,7 +392,7 @@ def window(which, page=""):
         elif cmd == "shortcuts":
             subprocess.Popen(["systemsettings", "kcm_keys"], start_new_session=True)
         elif cmd == "window":
-            subprocess.Popen([sys.executable, __file__, "settings", msg.get("page", "")], start_new_session=True)
+            open_settings(msg.get("page", ""))
         else:
             main(cmd, msg.get("screen"), msg)
         write_json(vfile, view(which))

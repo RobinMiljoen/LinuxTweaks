@@ -295,8 +295,21 @@ ApplicationWindow {
                                 Repeater {
                                     model: group.items
                                     delegate: Rectangle {
+                                        id: tile
                                         required property var modelData
+                                        required property int index
                                         readonly property bool picked: win.isSel(modelData.path)
+                                        // Decode a thumbnail only once its tile comes near the view (one screen ahead):
+                                        // the originals are 4K-8K, and PNGs are decoded at full size first.
+                                        // Flow and Column place items after creating them (all at 0,0 until then), so
+                                        // a tile only counts once it has been placed.
+                                        readonly property bool placed: group.y > 0 && (index === 0 || x > 0 || y > 0)
+                                        readonly property real tileTop: group.y + parent.y + y
+                                        readonly property bool near: placed
+                                                                     && tileTop + height > scroller.contentItem.contentY - scroller.height
+                                                                     && tileTop < scroller.contentItem.contentY + 2 * scroller.height
+                                        property bool wanted: false
+                                        onNearChanged: if (near) wanted = true
                                         width: 176; height: 132
                                         radius: 6
                                         color: picked ? Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.3)
@@ -306,7 +319,7 @@ ApplicationWindow {
                                         Image {
                                             id: thumb
                                             x: 4; y: 4; width: 168; height: 94
-                                            source: win.fileUrl(modelData.path)
+                                            source: tile.wanted ? win.fileUrl(modelData.path) : ""
                                             sourceSize: Qt.size(336, 189)
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true

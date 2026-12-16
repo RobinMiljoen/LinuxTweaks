@@ -69,12 +69,21 @@ Commands: `wallpaper.py tick | next | prev | pause | fav [screen] | block [scree
   windows run outside the lock; each command they send takes the lock for its own short run.
 - **Windows (panel/settings) protocol:** `wallpaper.py` writes a view JSON to `$XDG_RUNTIME_DIR/linuxtweaks-<which>.json`, then
   starts `/usr/lib/qt6/bin/qml <file>.qml -- <viewfile> [page]` with `QML_XHR_ALLOW_FILE_READ=1`,
-  `QT_QUICK_CONTROLS_STYLE=org.kde.desktop` and `QT_MESSAGE_PATTERN=%{message}`. QML reads the view with a
+  `QT_QUICK_CONTROLS_STYLE=org.kde.desktop`, `QT_MESSAGE_PATTERN=%{message}` and `QT_FORCE_STDERR_LOGGING=1`
+  (see Decisions). QML reads the view with a
   synchronous `XMLHttpRequest` on `file://` and sends commands as `console.log("LT " + JSON)` (stderr). Python
   runs each command and rewrites the view (new `rev`). The panel polls every 300 ms while open; the settings
   window reads once and again after Save (it waits for `rev` to change). **Only Python writes files.**
   Settings window Save sends one `{"cmd":"save", "settings":…, "marks":{favorites, blocked}}`. Marks for names
   not found in any folder are kept.
+- **Opening settings from the panel** (`open_settings`): "Settings…" / "Manage images…" send
+  `{"cmd":"window","page":…}`; Python starts `wallpaper.py settings [images]` with `systemd-run --user` as its own
+  unit `app-linuxtweaks-wallpaper-settings.service` (`--slice=app.slice --collect -p Type=exec`), then the panel
+  quits. The fixed unit name keeps it to one settings window (two would share one view file); if it's taken,
+  a notification says the window is already open.
+- **Images page loads thumbnails lazily:** a tile sets its `Image.source` only once it has been placed by
+  `Flow`/`Column` and is within one screen of the view (then it stays loaded). Before that, `Repeater` made all
+  tiles at once and Qt decoded every original (mostly 4K, some 8K; PNGs decode at full size) one after another.
 - **Timer vs manual changes:** `tick` skips when the last change was less than `interval - 30 s` ago, so a
   manual Next resets the wait, like `NextChangeUtc` on Windows.
 
@@ -92,6 +101,22 @@ Commands: `wallpaper.py tick | next | prev | pause | fav [screen] | block [scree
   `kbuildsycoca6`; no editing of `kglobalshortcutsrc`. Checked 2026-12-16: none of the six combos clashes with
   another global shortcut (only Ctrl+Alt+Del and Ctrl+Alt+T are other Ctrl+Alt ones).
 - **Screens named Left/Right** by x position (Left/Middle/Right for three side by side, else Screen 1, 2, …).
+- **Launching the settings window as its own systemd unit** (fixed 2026-12-16; the buttons did nothing). KDE
+  runs a hotkey launcher as a transient service (`app-linuxtweaks\x2dwallpaper\x2dpanel@<random>.service`).
+  When the panel exits, systemd stops that unit and, with the default `KillMode=control-group`, kills every
+  process left in its cgroup, so a plain child (even with `start_new_session`) died with the panel. The
+  systemd.io "Desktop Environments" guide says each app should get its own `app-…` unit in `app.slice`, which is
+  what `systemd-run --user` does (no install needed). A second `Window` inside the panel's `qml` process was
+  rejected: the panel's `Qt.quit()` (Esc, focus loss) would close it too, and it would break the
+  one-view-file-per-window protocol.
+- **`QT_FORCE_STDERR_LOGGING=1`** (same fix). Under a systemd unit (`JOURNAL_STREAM` set, stderr not a
+  terminal), Arch's Qt sends `console.log` to the journal instead of stderr, so no window command reached Python
+  when it was opened from a hotkey. It worked from a terminal, which is why it was missed. Qt 6.12 reads this
+  variable (the older `QT_LOGGING_TO_CONSOLE` is deprecated in favour of it). Check: commands showing up as
+  `LT {…}` lines in `journalctl --user -u 'app-linuxtweaks*'` means they leaked to the journal.
+- **Lazy thumbnails, not a thumbnail cache:** measured 86 images / 376 MB; the first 6 s of the Images page
+  took 5.7 s CPU before, 2.0 s after. Using KDE's `~/.cache/thumbnails` was considered: only 35 small (128 px)
+  ones existed, and making new ones needs an image decoder in Python (not stdlib) or QML writing files.
 - **Defaults** come from Robin's Windows `settings.json` (5 min, weight 3, fill/crop, three folders), except
   `pause_fullscreen` = true because Robin listed "fullscreen window" as a pause reason for Linux.
 
@@ -136,7 +161,11 @@ Commands: `wallpaper.py tick | next | prev | pause | fav [screen] | block [scree
   place windows); fade (Plasma has its own transition); Windows' JPEG-quality fix (not needed on Linux).
 - The other WindowsTweaks tweaks (volume lock, taskbar watchdog, color picker, folder sorter) are not ported.
 - Untested on real hardware events: a real game or fullscreen app during a `tick` (simulated with a
-  `SteamGameId` process), and clicking in the windows (only screenshots and the Python side were tested).
+  `SteamGameId` process). Robin tested the windows from the hotkey on 2026-12-16 (Settings… and Manage
+  images… open and reopen, Save writes settings.json, favorite/unfavorite works).
+- **Testing tips learned:** run the windows via `systemd-run --user` *without* a terminal on stderr to match the
+  hotkey (with `--pipe` from a terminal Qt logs to stderr and hides the journald problem). When cropping
+  screenshots, select our window by its exact pid, never by caption or class alone.
 - The windows show Qt's default window icon (the `qml` runner sets no desktop file name).
 - A game that wasn't launched by Steam and lives outside `GAME_DIRS` isn't detected unless it's fullscreen
   (Windows used its own game list for that; Linux has no equivalent).

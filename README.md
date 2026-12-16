@@ -31,7 +31,8 @@ Change the keys in System Settings → Shortcuts (search "LinuxTweaks"), or from
 - **Quick panel:** Previous / Pause / Next, then one card per screen (Left / Right) with a thumbnail, the
   image name, ♥ (pink when it's a favorite) and Block. Blocking a favorite asks "Sure?" first. Click a
   thumbnail to open the image. Drag the title row to move the panel. Esc or a click elsewhere closes it.
-  At the bottom: **Manage images…** and **Settings…**.
+  At the bottom: **Manage images…** and **Settings…** (they open the settings window; only one can be open at
+  a time, and a second click just shows a note that it's already open).
 - **Settings window, Wallpaper page:** timer on/off and interval, all images or favorites only, how often
   favorites come up (1×, 2×, 3×, 5×), fit (Plasma's "Scaled and cropped" by default), pause while a game is in
   front and/or while another app is fullscreen, the folders (untick one to skip it for now), include
@@ -39,7 +40,8 @@ Change the keys in System Settings → Shortcuts (search "LinuxTweaks"), or from
 - **Settings window, Images page:** every image as a thumbnail, grouped Favorites / Normal / Blocked. Search by
   name, filter, select with click, Ctrl+click, Shift+click or Ctrl+A, then ♥ Favorite / Block (the buttons
   turn into Unfavorite / Unblock when everything you selected is already marked). Right-click for more,
-  double-click opens the image.
+  double-click opens the image. Thumbnails load as you scroll to them, so the page opens quickly and big
+  folders cost little.
 - Nothing in the settings window applies until **Save**. Closing with unsaved changes asks first.
 - Favorites and blocks are kept by **file name** (upper/lower case doesn't matter), so a file you move to
   another folder keeps its mark. Image files are only ever read: never moved, renamed or deleted.
