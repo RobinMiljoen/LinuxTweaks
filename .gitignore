@@ -1,0 +1,12 @@
+# Python cache
+__pycache__/
+*.pyc
+# Never commit images or screenshots (wallpapers live in ~/Pictures, not here)
+*.png
+*.jpg
+*.jpeg
+*.jfif
+*.webp
+*.bmp
+*.tif
+*.tiff
