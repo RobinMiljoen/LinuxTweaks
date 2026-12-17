@@ -1,4 +1,5 @@
-// Settings window: "Wallpaper" (how it rotates) and "Images" (favorite / block many at once).
+// Settings window: "Wallpaper" (how it rotates), "Images" (favorite / block many at once) and
+// "Key mirror" (keymirror.py: a key also presses a virtual F13-F24 key).
 // Like panel.qml it reads a JSON file from wallpaper.py and prints commands ("LT {json}").
 // Nothing applies until Save; closing with unsaved changes asks first.
 import QtQuick
@@ -25,7 +26,12 @@ ApplicationWindow {
     property string anchorPath: ""  // where a Shift-click range starts
     property bool dirtySettings: false
     property bool dirtyMarks: false
+    property var km: ({ maps: [] })  // Key mirror settings being edited
+    property bool dirtyKm: false
+    property var kmLive: ({ events: [], keyboards: [], connected: false })
     property bool closeAfterSave: false
+    property bool leaving: false    // Qt 6's Qt.quit() closes the window first, which would ask again
+    function leave() { leaving = true; Qt.quit() }
 
     function send(o) { console.log("LT " + JSON.stringify(o)) }
     function fileUrl(p) { return "file://" + p.split("/").map(encodeURIComponent).join("/") }
@@ -44,14 +50,39 @@ ApplicationWindow {
         n.images.forEach(i => m[i.path] = i.mark)
         marks = m
         sel = {}
-        dirtySettings = dirtyMarks = false
+        km = n.keymirror ? JSON.parse(JSON.stringify(n.keymirror.config)) : { maps: [] }
+        if (n.keymirror) km.fkeys = n.keymirror.fkeys
+        dirtySettings = dirtyMarks = dirtyKm = false
         rev++
     }
     function set(key, value) { const c = Object.assign({}, s); c[key] = value; s = c; dirtySettings = true }
+    function setKm(key, value) { const c = Object.assign({}, km); c[key] = value; km = c; dirtyKm = true }
+    function setMap(i, key, value) {
+        const maps = km.maps.map(m => Object.assign({}, m))
+        if (key === null) maps.splice(i, 1)
+        else if (i < 0) {  // a new row: the captured key, on the first virtual key nobody uses yet
+            const used = maps.map(m => m.to)
+            let to = 183
+            while (used.indexOf(to) >= 0 && to < 194) to++
+            maps.push({ from: value, to: to })
+        } else maps[i][key] = value
+        setKm("maps", maps)
+    }
+    function captureKey(row) { capture.row = row; capture.note = ""; capture.open() }
+    function keyName(code) { const k = (v.keymirror ? v.keymirror.names.concat(v.keymirror.vkeys) : []).find(n => n[0] === code); return k ? k[1] : "Key " + code }
+    function readLive() {
+        if (!v.keymirror) return
+        const x = new XMLHttpRequest()
+        x.open("GET", "file://" + v.keymirror.live_file, false)
+        x.send()
+        try { kmLive = JSON.parse(x.responseText) } catch (e) {}
+    }
+    Timer { interval: 250; repeat: true; running: tabs.currentIndex === 2 && win.visible; onTriggered: win.readLive() }
 
     function save() {
         const msg = { cmd: "save" }
         if (dirtySettings) msg.settings = s
+        if (dirtyKm) msg.keymirror = km
         if (dirtyMarks) {
             // Keep marks for names that aren't in any folder right now; the images shown here decide the rest.
             const here = {}
@@ -68,7 +99,7 @@ ApplicationWindow {
     property var savedRev: 0
     Timer {  // wallpaper.py rewrites the view file once it's done; then we show the saved state
         id: waitForSave; interval: 200; repeat: true
-        onTriggered: { const n = win.readView(); if (n && n.rev !== win.savedRev) { stop(); if (win.closeAfterSave) Qt.quit(); else win.init() } }
+        onTriggered: { const n = win.readView(); if (n && n.rev !== win.savedRev) { stop(); if (win.closeAfterSave) win.leave(); else win.init() } }
     }
 
     // ----- Images page helpers -----
@@ -97,13 +128,19 @@ ApplicationWindow {
         sel = c; rev++
     }
 
-    Component.onCompleted: { init(); if (args[args.indexOf("--") + 2] === "images") tabs.currentIndex = 1 }
-    onClosing: close => { if (dirtySettings || dirtyMarks) { close.accepted = false; unsaved.open() } }
+    Component.onCompleted: {
+        init()
+        const page = args[args.indexOf("--") + 2]
+        if (page === "images") tabs.currentIndex = 1
+        else if (page === "keys") tabs.currentIndex = 2
+    }
+    onClosing: close => { if (!leaving && (dirtySettings || dirtyMarks || dirtyKm)) { close.accepted = false; unsaved.open() } }
 
     header: TabBar {
         id: tabs
         TabButton { text: "Wallpaper"; icon.name: "preferences-desktop-wallpaper" }
         TabButton { text: "Images (" + win.v.images.length + ")"; icon.name: "view-preview" }
+        TabButton { text: "Key mirror"; icon.name: "input-keyboard" }
     }
 
     footer: ToolBar {
@@ -111,11 +148,11 @@ ApplicationWindow {
             anchors.fill: parent
             Label {
                 Layout.leftMargin: Kirigami.Units.largeSpacing
-                text: win.dirtySettings || win.dirtyMarks ? "Unsaved changes" : ""
+                text: win.dirtySettings || win.dirtyMarks || win.dirtyKm ? "Unsaved changes" : ""
                 color: Kirigami.Theme.neutralTextColor
             }
             Item { Layout.fillWidth: true }
-            Button { text: "Save"; icon.name: "document-save"; enabled: win.dirtySettings || win.dirtyMarks; onClicked: win.save() }
+            Button { text: "Save"; icon.name: "document-save"; enabled: win.dirtySettings || win.dirtyMarks || win.dirtyKm; onClicked: win.save() }
             Button { text: "Close"; icon.name: "window-close"; onClicked: win.close() }
         }
     }
@@ -126,8 +163,8 @@ ApplicationWindow {
         title: "Save your changes?"
         standardButtons: Dialog.Save | Dialog.Discard | Dialog.Cancel
         onAccepted: { win.closeAfterSave = true; win.save() }
-        onDiscarded: Qt.quit()
-        Label { text: "You changed settings or image marks that aren't saved yet." }
+        onDiscarded: win.leave()
+        Label { text: "You changed settings, image marks or key mirror keys that aren't saved yet." }
     }
 
     FolderDialog {
@@ -197,7 +234,9 @@ ApplicationWindow {
                 }
 
                 Item { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Folders" }
-                Repeater {
+                ColumnLayout {  // a Repeater straight in a FormLayout breaks it when the list changes (rows get lost)
+                    Layout.fillWidth: true
+                    Repeater {
                     model: win.s.folders || []
                     delegate: RowLayout {
                         required property string modelData
@@ -216,6 +255,7 @@ ApplicationWindow {
                             ToolTip.text: "Remove from the list (the folder itself stays)"; ToolTip.visible: hovered
                         }
                     }
+                    }
                 }
                 Button { text: "Add folder…"; icon.name: "list-add"; onClicked: folderDialog.open() }
                 CheckBox {
@@ -226,11 +266,12 @@ ApplicationWindow {
 
                 Item { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Hotkeys" }
                 Repeater {
-                    model: win.v.hotkeys
+                    model: 6  // fixed: a changing model here would make the FormLayout lose rows after Save
                     delegate: Label {
-                        required property var modelData
-                        Kirigami.FormData.label: modelData[0] + ":"
-                        text: modelData[1]
+                        required property int index
+                        readonly property var hk: win.v.hotkeys[index] || ["", ""]
+                        Kirigami.FormData.label: hk[0] + ":"
+                        text: hk[1]
                     }
                 }
                 Button {
@@ -364,6 +405,180 @@ ApplicationWindow {
                     }
                 }
             }
+        }
+
+        // ===================== Key mirror =====================
+        ScrollView {
+            contentWidth: availableWidth
+            Kirigami.FormLayout {
+                id: kmForm
+                width: parent.width
+                readonly property var kv: win.v.keymirror || ({ status: "", ok: false, bound: [], plain: [], names: [], vkeys: [] })
+
+                Item { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Key mirror" }
+                Label {
+                    Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+                    wrapMode: Text.WordWrap
+                    text: "A key you press (B) also presses a virtual key (F13) that nobody types. Bind the virtual key in an app, "
+                        + "e.g. Discord > Settings > Keybinds, and B keeps typing a b everywhere, games included."
+                }
+                Switch {
+                    Kirigami.FormData.label: "Mirror keys:"
+                    checked: !!win.km.enabled
+                    onToggled: win.setKm("enabled", checked)
+                }
+                Label {
+                    Kirigami.FormData.label: "Service:"
+                    Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+                    wrapMode: Text.WordWrap
+                    text: kmForm.kv.status + (kmForm.kv.ok && win.kmLive.connected
+                        ? (win.kmLive.on ? ", listening to: " + (win.kmLive.keyboards.join(", ") || "no keyboard") : ", switched off") : "")
+                    color: kmForm.kv.ok ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.negativeTextColor
+                }
+
+                Item { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Keys" }
+                ColumnLayout {  // rows in one column: a Repeater straight in a FormLayout breaks it when rows change
+                    Kirigami.FormData.label: "Real key → virtual key:"
+                    Repeater {
+                    model: win.km.maps
+                    delegate: RowLayout {
+                        id: row
+                        required property var modelData
+                        required property int index
+                        Button {
+                            text: win.keyName(row.modelData.from)
+                            icon.name: "input-keyboard"
+                            Layout.preferredWidth: Kirigami.Units.gridUnit * 8
+                            onClicked: win.captureKey(row.index)
+                            ToolTip.text: "Click, then press the key"; ToolTip.visible: hovered
+                        }
+                        Label { text: "→" }
+                        ComboBox {
+                            model: (win.v.keymirror ? win.v.keymirror.vkeys : []).map(k => k[1])
+                            currentIndex: row.modelData.to - 183
+                            onActivated: win.setMap(row.index, "to", 183 + currentIndex)
+                        }
+                        Button {
+                            text: "Test"
+                            icon.name: "media-playback-start"
+                            onClicked: win.send({ cmd: "km_test", key: row.modelData.to })
+                            ToolTip.text: "Presses " + win.keyName(row.modelData.to) + " in 3 seconds. Click into an app's keybind box meanwhile, "
+                                + "so it records " + win.keyName(row.modelData.to) + " (pressing the real key would record both keys)."
+                            ToolTip.visible: hovered
+                        }
+                        ToolButton {
+                            icon.name: "list-remove"
+                            onClicked: win.setMap(row.index, null)
+                            ToolTip.text: "Remove"; ToolTip.visible: hovered
+                        }
+                    }
+                    }
+                    Button { text: "Add key…"; icon.name: "list-add"; onClicked: win.captureKey(-1) }
+                }
+                Label {
+                    Kirigami.FormData.label: "Live:"
+                    text: win.kmLive.events.length ? win.kmLive.events.slice().reverse().join("\n")
+                                                   : "Press a mapped key (B) to see it here."
+                    opacity: win.kmLive.events.length ? 1 : 0.6
+                    font.family: "monospace"
+                }
+
+                Item { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Apps" }
+                CheckBox {
+                    Kirigami.FormData.label: "Function keys:"
+                    text: "Let apps see F13–F24 as F13–F24 (needed)"
+                    checked: !!win.km.fkeys
+                    onToggled: win.setKm("fkeys", checked)
+                }
+                Label {
+                    Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+                    wrapMode: Text.WordWrap
+                    opacity: 0.7
+                    font: Kirigami.Theme.smallFont
+                    text: "Without it, KDE turns F13 into \"Tools\", F20 into Microphone mute and so on, so an app waiting for F13 "
+                        + "never gets it. Same switch as System Settings > Keyboard > Key Bindings > Function keys."
+                }
+                Label {
+                    visible: !!win.km.fkeys && kmForm.kv.fkeys_live === false
+                    Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+                    wrapMode: Text.WordWrap
+                    color: Kirigami.Theme.negativeTextColor
+                    text: "Saved, but KDE still turns F13 into \"Tools\" (which opens System Settings). Log out and back in once."
+                }
+                CheckBox {
+                    text: "Shortcuts on these keys also work while Shift, Ctrl or Alt is held (games: sprint, crouch)"
+                    checked: !!win.km.mod_variants
+                    onToggled: win.setKm("mod_variants", checked)
+                }
+                ColumnLayout {
+                    visible: kmForm.kv.bound.length > 0
+                    Kirigami.FormData.label: "Bound now:"
+                    Repeater {
+                        model: kmForm.kv.bound
+                        delegate: Label {
+                            required property var modelData
+                            text: modelData.app + ": " + modelData.action + "  (" + modelData.keys + ")"
+                        }
+                    }
+                }
+                Label {
+                    visible: kmForm.kv.bound.length === 0
+                    Kirigami.FormData.label: "Bound now:"
+                    Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+                    wrapMode: Text.WordWrap
+                    opacity: 0.7
+                    text: "No app has a shortcut on F13–F24 yet. Bind the virtual key (e.g. F13) in Discord > Settings > Keybinds "
+                        + "(use Test to press it), then reopen this window."
+                }
+                ColumnLayout {
+                    visible: kmForm.kv.plain.length > 0
+                    Kirigami.FormData.label: "Watch out:"
+                    Repeater {
+                        model: kmForm.kv.plain
+                        delegate: Label {
+                            required property var modelData
+                            Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+                            wrapMode: Text.WordWrap
+                            color: Kirigami.Theme.negativeTextColor
+                            text: modelData.app + ": " + modelData.action + " is on " + modelData.key
+                                + ". KDE takes that key away from every app; set it to a virtual key instead."
+                        }
+                    }
+                }
+                Button {
+                    visible: kmForm.kv.plain.length > 0
+                    text: "Change in System Settings…"; icon.name: "preferences-desktop-keyboard-shortcut"
+                    onClicked: win.send({ cmd: "shortcuts" })
+                }
+            }
+        }
+    }
+
+    Dialog {  // "press a key" for the Key mirror tab: reads the physical key (like the service sees it)
+        id: capture
+        property int row: -1
+        property string note: ""
+        anchors.centerIn: parent
+        title: "Press the key to mirror"
+        standardButtons: Dialog.Cancel
+        onOpened: catcher.forceActiveFocus()
+        Item {
+            id: catcher
+            implicitWidth: Kirigami.Units.gridUnit * 18; implicitHeight: hint.implicitHeight
+            focus: true
+            Keys.onPressed: event => {
+                event.accepted = true
+                const code = event.nativeScanCode - 8  // XKB code = Linux code + 8
+                if (code <= 0) return
+                const other = win.km.maps.findIndex((m, k) => m.from === code && k !== capture.row)
+                if (code >= 183 && code <= 194) { capture.note = win.keyName(code) + " is one of the virtual keys."; return }
+                if (other >= 0) { capture.note = win.keyName(code) + " is already in the list."; return }
+                win.setMap(capture.row, "from", code)
+                capture.close()
+            }
+            Label { id: hint; anchors.fill: parent; wrapMode: Text.WordWrap
+                text: (capture.note ? capture.note + " Press another key.\n\n" : "")
+                    + "Press any key (Esc cancels). Keys KDE already uses as a shortcut may not arrive here." }
         }
     }
 

@@ -347,6 +347,8 @@ def view(which):
         v["settings"] = CFG
         v["favorites"], v["blocked"] = s["favorites"], s["blocked"]  # also names not in any folder
         v["hotkeys"] = hotkeys()
+        import keymirror  # the Key mirror tweak shares this window (imported here: the timer never needs it)
+        v["keymirror"] = keymirror.ui_view(Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "linuxtweaks-keymirror-live.json")
         v["images"] = [{"path": p, "name": os.path.basename(p), "folder": os.path.basename(os.path.dirname(p)),
                         "mark": "fav" if is_fav(s, p) else "blocked" if is_blocked(s, p) else "normal"}
                        for p in all_images(CFG["folders"])]
@@ -368,6 +370,7 @@ def window(which, page=""):
     we carry it out and rewrite the view file, which the window then reloads."""
     global QUIET
     QUIET = True
+    import keymirror
     vfile = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / f"linuxtweaks-{which}.json"
     write_json(vfile, view(which))
     # QT_FORCE_STDERR_LOGGING: started from a hotkey (a systemd unit), Qt would send console.log to the
@@ -376,6 +379,9 @@ def window(which, page=""):
                QT_MESSAGE_PATTERN="%{message}", QT_FORCE_STDERR_LOGGING="1")
     p = subprocess.Popen([QML, str(HERE / f"{which}.qml"), "--", str(vfile), page],
                          stderr=subprocess.PIPE, text=True, env=env)
+    live = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "linuxtweaks-keymirror-live.json"
+    if which == "settings":
+        keymirror.ui_live(live, write_json)  # what the Key mirror service does, live, while the window is open
     for line in p.stderr:
         if not line.startswith("LT "):
             continue
@@ -386,6 +392,11 @@ def window(which, page=""):
                 save_settings(msg["settings"])
             if "marks" in msg:
                 main("marks", data=msg["marks"])
+            if "keymirror" in msg:
+                keymirror.ui_save(msg["keymirror"])
+        elif cmd == "km_test":  # press a virtual key in 3 s, so an app's keybind box can record it
+            keymirror.ui_test(int(msg["key"]))
+            continue
         elif cmd == "open":
             subprocess.Popen(["xdg-open", msg["path"]], start_new_session=True)
         elif cmd == "folder":
@@ -399,6 +410,7 @@ def window(which, page=""):
         write_json(vfile, view(which))
     p.wait()
     vfile.unlink(missing_ok=True)
+    live.unlink(missing_ok=True)
 
 if __name__ == "__main__":
     args = sys.argv[1:] + ["", ""]
